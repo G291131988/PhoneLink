@@ -1,0 +1,185 @@
+<div align="center">
+
+# PhoneLink
+
+**把安卓手机变成电脑摄像头 / 麦克风**
+
+Windows 原生客户端（Rust）+ Android 采集端 · 局域网直连 · 免驱动安装
+
+![platform](https://img.shields.io/badge/platform-Windows%20%2B%20Android-0078d4)
+![license](https://img.shields.io/badge/license-MIT-blue)
+![version](https://img.shields.io/badge/version-1.2.2-8ea8db)
+
+</div>
+
+---
+
+## 这是什么
+
+PhoneLink 让你的安卓手机变成电脑上的**虚拟摄像头**和**麦克风**。
+
+在电脑任何支持摄像头的软件里（会议、直播、录像、游戏串流）直接选 "PhoneLink"，画面和声音就来自你手机的后置摄像头。手机和电脑在同一局域网内直接通信，不经过任何云端服务器。
+
+| 端 | 技术栈 | 说明 |
+|---|---|---|
+| **PC 客户端** | Rust + 纯 Win32 API | 无需重写任何 GUI 框架，直接调用系统 API 绘制 |
+| **Android 采集端** | Java + JNI (Rust 引擎) | Camera2 采集画面，硬件编码后经 TCP 推送 |
+| **原生引擎** | Rust (cdylib) | 音视频处理、JPEG 编解码，走 JNI 暴露给 Java 层 |
+
+---
+
+## 核心特性
+
+- **1080p 实时投屏**，可调分辨率与码率
+- **音频透传**，手机麦克风直接作为电脑麦克风
+- **USB / 局域网双通道**，USB 模式不占 Wi-Fi 带宽
+- **纯 Rust 内核**，无 C++ 依赖，无 Electron，进程内存占用极低
+- **PL 品牌图标**：窗口标题栏、任务栏、EXE 文件资源全部统一
+
+---
+
+## 架构
+
+```
+┌────────────────── PC (Windows) ──────────────────┐   ┌──── Android 手机 ────┐
+│                                                │   │                      │
+│  ui.rs        Win32 界面 / 预览绘制            │   │  MainActivity        │
+│  video.rs     MJPEG → BGR24 → DroidCam_vcd_mmap│◄──┼──▶ Camera2 采集      │
+│  audio.rs     Speex/PCM → 8k PCM → vad_mmap    │◄──┼──▶ AudioRecord 采集   │
+│  protocol.rs  TCP 协议编解码                   │   │                      │
+│  winapi.rs    Win32 FFI 封装                   │   │  engine/src/lib.rs   │
+│                                                │   │  (Rust JNI 引擎)     │
+└────────────────────────────────────────────────┘   └──────────────────────┘
+                    ▲ 局域网 TCP / USB 直连，无云端
+```
+
+### 通信协议
+
+手机端作为 TCP 服务端监听（默认端口 `4747`），PC 端主动连接：
+
+| 命令 | 方向 | 说明 |
+|---|---|---|
+| `CMD /v2/video.4/{W}x{H}` | PC → 手机 | 请求视频流，可带 `?cam=front&q=85` |
+| `CMD /v2/audio` | PC → 手机 | 请求音频流 |
+| `CMD /v1/stop` | PC → 手机 | 停止所有推流 |
+
+视频回程是 `9B` 头 + `4B` 长度 + MJPEG 负载；音频回程支持两种模式：`-@v02`（Speex NB，70 字节/子帧）与 `-@pcm`（16kHz 单声道 s16le，640 字节/子帧，即自有 Android 端的扩展格式）。
+
+---
+
+## 构建
+
+### 环境要求
+
+| 依赖 | 版本 | 用途 |
+|---|---|---|
+| Rust | stable (2021 edition) | PC 端与 Android 原生引擎 |
+| Python | 3.8+ | 版本管理、图标注入、构建校验 |
+| JDK | 17+ | Android 编译 |
+| Android SDK | build-tools 34+ | aapt / d8 / apksigner |
+
+### PC 端
+
+```bash
+cd rust_dc
+cargo build --release
+```
+
+或用一键脚本（会自动升版本号 + 注入 PL 图标 + 校验）：
+
+```bat
+build.bat
+```
+
+产物：`rust_dc/target/release/phonelink.exe`
+
+### Android 端
+
+```bat
+build_apk.bat
+```
+
+产物：`android_app/PhoneLink.apk`
+
+> `build_apk.bat` 依赖 Android SDK 路径，请先在 `android_app/local.properties` 中配置 `sdk.dir`。
+
+---
+
+## 版本管理机制
+
+版本号是**单一数据源**驱动的：根目录的 `VERSION` 文件（当前 `1.2.2`）。
+
+- **PC 端**：`rust_dc/build.rs` 在编译期读取 `VERSION`，注入为 `PHONELINK_VERSION` 常量，界面标题栏直接使用 `env!("PHONELINK_VERSION")`
+- **手机端**：`bump_version.py` 把同一数字写入 `AndroidManifest.xml` 的 `versionName` / `versionCode`，以及 `MainActivity.APP_VERSION`
+
+**「每次改动都自动升版本」** 是通过源码指纹实现的：脚本对真实源文件做 sha256 指纹，与 `.buildstamp` 中记录的指纹比对——**有变化才**递增 patch 号并同步双端；没动源码重新构建则版本号保持不变。
+
+```bash
+python bump_version.py           # 有变化才升版本
+python bump_version.py --force   # 强制升版本
+python bump_version.py --sync    # 只同步双端，不升版本
+python bump_version.py --show    # 查看当前状态
+```
+
+`versionCode` 由 `major*10000 + minor*100 + patch` 推导（`1.2.2` → `10202`）。
+
+---
+
+## 使用方法
+
+```bash
+phonelink.exe --host 192.168.0.101 --port 4747 --width 1920 --height 1080
+```
+
+常用参数：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--host` | `192.168.0.101` | 手机 IP |
+| `--port` | `4747` | 手机监听端口 |
+| `--width` / `--height` | `640` / `480` | 请求分辨率 |
+| `--usb` | 关闭 | 走 USB 通道 |
+| `--camera` | 后置 | `front` / `back` |
+| `--quality` | `85` | JPEG 质量 |
+| `--video-only` / `--audio-only` | 关闭 | 只开一路流 |
+| `--preview <file>` | — | 存预览帧为图片 |
+| `--wav <file>` | — | 存音频为 WAV |
+
+---
+
+## 目录结构
+
+```
+PhoneLink/
+├── VERSION                  # 唯一版本源
+├── build.bat                # PC 端一键构建（升版本→编译→注图标→校验）
+├── build_apk.bat            # Android 端一键构建
+├── bump_version.py          # 双端版本同步 / 自动递增
+├── verify_build.py          # EXE 图标真实性校验
+├── rust_dc/                 # PC 客户端（Rust + Win32）
+│   ├── src/{main,ui,video,audio,protocol,winapi}.rs
+│   ├── build.rs             # 注入 PHONELINK_VERSION
+│   └── set_pl_icon.py       # PE 资源图标注入
+└── android_app/             # Android 采集端
+    ├── java/com/workbuddy/droidserver/
+    ├── engine/src/lib.rs    # Rust JNI 引擎
+    └── res/
+```
+
+---
+
+## 致谢
+
+本项目的 PC 端**复用**了官方发布的虚拟摄像头 / 虚拟麦克风驱动（`DroidCam_vcd` / `DroidCam_vad`），并与之已发布的客户端协议保持兼容，以便用户可以无缝替换。
+
+**本仓库不包含、不分发任何第三方驱动的二进制文件**；使用前请自行从官方渠道获取安装。
+
+---
+
+## 免责声明
+
+本项目仅供学习研究与个人使用。作者不对因使用本软件造成的任何损失负责。请遵守所在地法律法规，不要将其用于任何非法或侵犯他人隐私的用途。
+
+## License
+
+[MIT](LICENSE)

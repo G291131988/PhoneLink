@@ -1,0 +1,9 @@
+[package]
+name = "phonelink"
+version = "0.1.0"
+edition = "2021"
+description = "PhoneLink - free local phone-camera client reusing the official virtual camera/audio drivers"
+
+[dependencies]
+jpeg-decoder = { version = "0.3", features = ["rayon"] }
+oxideav-speex = "0.0.13"

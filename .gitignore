@@ -1,0 +1,73 @@
+# ---- Rust / Cargo ----
+rust_dc/target/
+android_app/engine/target/
+**/*.rs.bak_*
+
+# ---- 构建产物 ----
+rust_dc/phonelink.exe
+rust_dc/droidcam-rs.exe
+rust_dc/pl.ico.bak
+*.exe
+*.dll
+*.lib
+*.pdb
+
+# ---- Android 构建产物 ----
+android_app/*.apk
+android_app/*.apk.idsig
+android_app/classes/
+android_app/classes*/
+android_app/dexout*/
+android_app/gen/
+android_app/compiled.flata
+android_app/classes.list
+android_app/classes.jar
+android_app/*.jar
+android_app/build/
+android_app/.gradle/
+android_app/local.properties
+
+# ---- Android SDK（体积巨大，不入库）----
+android_sdk/
+*.keystore
+!android_app/debug.keystore
+
+# ---- 版本戳（本地构建状态，不入库）----
+.buildstamp
+
+# ---- 调试截图 / 录像 / 临时文件 ----
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.wav
+*.mp4
+*.miora
+snaps/
+*.log
+gui_run.log
+
+# ---- 逆向分析产物（不公开）----
+dc_decomp/
+dc_pseudocode/
+dc_driver/
+dc_key_c/
+dc_key_pseudo/
+dc_more_c/
+dc_proto_c/
+dc_shm_c/
+gdi_probe/
+probe_app/
+downloads_backup_*/
+DroidCam_Protocol_Spec.txt
+
+# ---- Python ----
+__pycache__/
+*.pyc
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
