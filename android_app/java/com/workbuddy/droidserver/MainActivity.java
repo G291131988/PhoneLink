@@ -1,12 +1,16 @@
 package com.workbuddy.droidserver;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.graphics.ImageFormat;
 import android.hardware.Camera;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -14,6 +18,8 @@ import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -21,15 +27,22 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * PhoneLink phone app - DroidCam-protocol server, Rust engine edition.
@@ -56,7 +69,7 @@ public class MainActivity extends Activity {
     public static final int REQ_HEIGHT = 480;
     public static final int JPEG_QUALITY = 85;
     public static final int SAMPLE_RATE = 16000;
-    public static final String APP_VERSION = "1.2.2";
+    public static final String APP_VERSION = "1.2.4";
 
     // ------------------------------------------------------------ i18n / theme
     /** UI language: 0 = English, 1 = Chinese. Persisted in prefs. */
@@ -88,10 +101,11 @@ public class MainActivity extends Activity {
 
     // UI controls (fields so applyLang/applyTheme can restyle them)
     private TextView tvTitle, tvStatus, tvIp, tvStats, tvProLabel;
-    private Button bSnap, bStop, bZoomOut, bZoomIn, bLed, bAf, bSwitch, bReconnect, bSettings;
+    private Button bSnap, bExit, bStar, bUpdate, bZoomOut, bZoomIn, bLed, bAf, bSwitch, bReconnect, bSettings;
     private Button bAwake, bBright, bLandscape, bLang, bTheme, pcBtn;
+    private CheckBox cbVideo, cbAudio, cbAutoUpdate;
     private EditText pcIp;
-    private LinearLayout root, proRow, setRow, pcRow, settingsPanel, actionRow, phoneProRow;
+    private LinearLayout root, proRow, setRow, pcRow, settingsPanel, actionRow, linkRow, checkRow, phoneProRow;
     private ScrollView scroller;
     private FrameLayout previewCard;
     private android.view.TextureView textureView;
@@ -105,7 +119,21 @@ public class MainActivity extends Activity {
     private static Thread serverThread;
     private static volatile boolean inPcMode;
     private static Thread discoverThread;
-    private static volatile boolean userStopped;
+
+    // User-selected stream gates + auto-update (persisted in prefs).
+    private static volatile boolean enableVideo = true;
+    private static volatile boolean enableAudio = true;
+    private static volatile boolean autoUpdate = false;
+    private static volatile boolean exiting = false;
+    private static volatile MainActivity current;
+    private static final Runnable autoUpdateTick = new Runnable() {
+        @Override public void run() {
+            MainActivity a = current;
+            if (a == null || !autoUpdate || exiting) return;
+            a.checkUpdate(true);
+            ui.postDelayed(this, 30 * 60 * 1000L);
+        }
+    };
 
     // camera state, guarded by camLock
     private static final Object camLock = new Object();
@@ -158,6 +186,13 @@ public class MainActivity extends Activity {
         setAwake = prefs.getBoolean("awake", false);
         setBright = prefs.getBoolean("bright", false);
         setLandscape = prefs.getBoolean("landscape", false);
+        enableVideo = prefs.getBoolean("enable_video", true);
+        enableAudio = prefs.getBoolean("enable_audio", true);
+        autoUpdate = prefs.getBoolean("auto_update", false);
+        exiting = false;
+        current = this;
+        // User launched the app again: clear the explicit-quit guard.
+        prefs.edit().putBoolean("exited", false).apply();
         if (setLandscape) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         } // else: follow the system orientation (no forced lock)
@@ -232,31 +267,104 @@ public class MainActivity extends Activity {
             @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) { }
         });
 
-        // Action row: Snap / Stop (same order and semantics as PC)
+        // Action row: Snap / Exit. Streaming itself is controlled solely by the PC.
         actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         bSnap = new Button(this);
-        bStop = new Button(this);
+        bExit = new Button(this);
         bSnap.setTextSize(15);
-        bStop.setTextSize(15);
+        bExit.setTextSize(15);
         LinearLayout.LayoutParams actLp =
                 new LinearLayout.LayoutParams(0, dp(40), 1f);
         actionRow.addView(bSnap, actLp);
         LinearLayout.LayoutParams actLp2 =
                 new LinearLayout.LayoutParams(0, dp(40), 1f);
         actLp2.leftMargin = dp(8);
-        actionRow.addView(bStop, actLp2);
+        actionRow.addView(bExit, actLp2);
         bSnap.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { snap(); }
         });
-        bStop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleStop(); }
+        bExit.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { exitApp(); }
         });
         LinearLayout.LayoutParams actRowLp =
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT);
         actRowLp.topMargin = dp(16);
         root.addView(actionRow, actRowLp);
+
+        // GitHub row: Star project / check for updates
+        linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        bStar = new Button(this);
+        bUpdate = new Button(this);
+        bStar.setTextSize(13);
+        bUpdate.setTextSize(13);
+        LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        linkRow.addView(bStar, linkLp);
+        LinearLayout.LayoutParams linkLp2 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        linkLp2.leftMargin = dp(8);
+        linkRow.addView(bUpdate, linkLp2);
+        bStar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openGitHub(); }
+        });
+        bUpdate.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkUpdate(false); }
+        });
+        LinearLayout.LayoutParams linkRowLp =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        linkRowLp.topMargin = dp(8);
+        root.addView(linkRow, linkRowLp);
+
+        // Stream gates + auto-update checkbox row
+        checkRow = new LinearLayout(this);
+        checkRow.setOrientation(LinearLayout.HORIZONTAL);
+        cbVideo = new CheckBox(this);
+        cbAudio = new CheckBox(this);
+        cbAutoUpdate = new CheckBox(this);
+        cbVideo.setTextSize(12);
+        cbAudio.setTextSize(12);
+        cbAutoUpdate.setTextSize(12);
+        cbVideo.setChecked(enableVideo);
+        cbAudio.setChecked(enableAudio);
+        cbAutoUpdate.setChecked(autoUpdate);
+        cbVideo.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                enableVideo = on;
+                prefs.edit().putBoolean("enable_video", on).apply();
+                if (!on) stopVideoOnly();
+                tvStatus.setText(L("Video ", "视频") + (on ? L("enabled", "已开启") : L("disabled", "已关闭")));
+            }
+        });
+        cbAudio.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                enableAudio = on;
+                prefs.edit().putBoolean("enable_audio", on).apply();
+                if (!on) stopAudioOnly();
+                tvStatus.setText(L("Audio ", "音频") + (on ? L("enabled", "已开启") : L("disabled", "已关闭")));
+            }
+        });
+        cbAutoUpdate.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                autoUpdate = on;
+                prefs.edit().putBoolean("auto_update", on).apply();
+                ui.removeCallbacks(autoUpdateTick);
+                if (on) ui.postDelayed(autoUpdateTick, 3000L);
+                tvStatus.setText(L("Auto-update ", "自动更新") + (on ? L("enabled", "已开启") : L("disabled", "已关闭")));
+            }
+        });
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        checkRow.addView(cbVideo, cbLp);
+        LinearLayout.LayoutParams cbLp2 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        checkRow.addView(cbAudio, cbLp2);
+        LinearLayout.LayoutParams cbLp3 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        checkRow.addView(cbAutoUpdate, cbLp3);
+        LinearLayout.LayoutParams checkRowLp =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        checkRowLp.topMargin = dp(4);
+        root.addView(checkRow, checkRowLp);
 
         // Pro Controls: same strip as PC, acting directly on the local camera
         tvProLabel = new TextView(this);
@@ -459,9 +567,12 @@ public class MainActivity extends Activity {
 
         if (setAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[] {
-                    android.Manifest.permission.CAMERA,
-                    android.Manifest.permission.RECORD_AUDIO }, 1);
+            java.util.ArrayList<String> perms = new java.util.ArrayList<String>();
+            if (enableVideo) perms.add(android.Manifest.permission.CAMERA);
+            if (enableAudio) perms.add(android.Manifest.permission.RECORD_AUDIO);
+            if (!perms.isEmpty()) {
+                requestPermissions(perms.toArray(new String[0]), 1);
+            }
         }
         // Foreground service keeps camera / socket / Rust engine alive when
         // the user presses Home or switches apps (EMUI background kill guard).
@@ -476,6 +587,7 @@ public class MainActivity extends Activity {
         // that is waiting in "WiFi Server" mode.
         startServer();
         startAutoDiscover();
+        if (autoUpdate) ui.postDelayed(autoUpdateTick, 3000L);
     }
 
     /** Re-apply every UI text for the active language. */
@@ -483,7 +595,12 @@ public class MainActivity extends Activity {
         tvTitle.setText("PhoneLink v" + APP_VERSION);
         tvProLabel.setText(L("Pro Controls:", "专业控制："));
         bSnap.setText(L("Snap", "截图"));
-        bStop.setText(userStopped ? L("Start", "开始") : L("Stop", "停止"));
+        bExit.setText(L("Exit", "退出"));
+        bStar.setText(L("Star on GitHub", "★ GitHub 点星"));
+        bUpdate.setText(L("Check Update", "检查更新"));
+        cbVideo.setText(L("Video", "视频"));
+        cbAudio.setText(L("Audio", "音频"));
+        cbAutoUpdate.setText(L("Auto-upd", "自动更新"));
         bZoomOut.setText("-");
         bZoomIn.setText("+");
         bLed.setText("LED");
@@ -502,7 +619,9 @@ public class MainActivity extends Activity {
         refreshToggleText(bBright, setBright, "Bright", "高亮");
         refreshToggleText(bLandscape, setLandscape, "Landscape", "横屏");
         setTip(bSnap, "Snap: save a still frame from the stream", "截图：保存一帧当前画面");
-        setTip(bStop, "Stop: end the current session", "停止：结束当前连接");
+        setTip(bExit, "Exit: stop the background service and quit completely", "退出：停止后台服务并彻底退出");
+        setTip(bStar, "Open the GitHub repo and press Star", "打开 GitHub 项目页帮忙点 Star");
+        setTip(bUpdate, "Check GitHub Releases and install the latest APK", "从 GitHub Releases 获取并安装最新版");
         setTip(bZoomOut, "Zoom out", "缩小（变焦 -）");
         setTip(bZoomIn, "Zoom in", "放大（变焦 +）");
         setTip(bLed, "LED / Torch: toggle the phone flash light", "LED / 手电筒：开关手机闪光灯");
@@ -561,7 +680,12 @@ public class MainActivity extends Activity {
             getWindow().setNavigationBarColor(bg);
         }
         styleButton(bSnap, fill, text, 10, 15);
-        styleButton(bStop, fill, text, 10, 15);
+        styleButton(bExit, fill, text, 10, 15);
+        styleButton(bStar, fill, text, 10, 12);
+        styleButton(bUpdate, fill, text, 10, 12);
+        cbVideo.setTextColor(text);
+        cbAudio.setTextColor(text);
+        cbAutoUpdate.setTextColor(text);
         styleButton(bZoomOut, fill, text, 10, 12);
         styleButton(bZoomIn, fill, text, 10, 12);
         styleButton(bLed, fill, text, 10, 12);
@@ -796,23 +920,170 @@ public class MainActivity extends Activity {
         if (as > 0) Engine.stopSlot(as);
     }
 
-    private void toggleStop() {
-        userStopped = !userStopped;
-        if (userStopped) {
-            stopCurrentSession();
-            tvStatus.setText(L("Stopped - tap Start to resume", "已停止 - 点击开始恢复"));
-        } else {
-            startServer();
-            startAutoDiscover();
-            tvStatus.setText(L("Listening on ", "监听端口 ") + PORT
-                    + L(" - waiting for PC", " - 等待电脑连接"));
+    private void stopVideoOnly() {
+        stopCameraSync();
+        long vs = videoSlot;
+        videoSlot = 0;
+        if (vs > 0) Engine.stopSlot(vs);
+    }
+
+    private void stopAudioOnly() {
+        stopMic();
+        long as = audioSlot;
+        audioSlot = 0;
+        if (as > 0) Engine.stopSlot(as);
+    }
+
+    /** Quit completely: release service, wake/wifi locks, sockets and process. */
+    private void exitApp() {
+        exiting = true;
+        prefs.edit().putBoolean("exited", true).apply();
+        ui.removeCallbacks(autoUpdateTick);
+        stopCurrentSession();
+        if (discoverThread != null) discoverThread.interrupt();
+        stopServer();
+        try { PhoneLinkService.stop(this); } catch (Exception ignored) { }
+        finish();
+        android.os.Process.killProcess(android.os.Process.myPid());
+        System.exit(0);
+    }
+
+    private static final String GITHUB_REPO = "https://github.com/G291131988/PhoneLink";
+
+    private void openGitHub() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO)));
+        } catch (Exception e) {
+            Toast.makeText(this, L("No browser available", "没有可用浏览器"), Toast.LENGTH_SHORT).show();
         }
-        applyLang();
+    }
+
+    private static int versionToCode(String v) {
+        try {
+            String[] p = v.split("\\.");
+            if (p.length != 3) return 0;
+            return Integer.parseInt(p[0]) * 10000
+                    + Integer.parseInt(p[1]) * 100 + Integer.parseInt(p[2]);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String readText(java.io.InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        return new String(bos.toByteArray(), "UTF-8");
+    }
+
+    private static byte[] readBytes(java.io.InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        return bos.toByteArray();
+    }
+
+    private void installApk(final byte[] apk) throws IOException {
+        PackageInstaller pi = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        int sid = pi.createSession(params);
+        PackageInstaller.Session session = pi.openSession(sid);
+        try {
+            OutputStream out = session.openWrite("PhoneLink.apk", 0, apk.length);
+            try {
+                out.write(apk);
+                out.flush();
+                session.fsync(out);
+            } finally {
+                out.close();
+            }
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pending = PendingIntent.getActivity(
+                    this, sid, new Intent(this, MainActivity.class), flags);
+            session.commit(pending.getIntentSender());
+        } finally {
+            session.close();
+        }
+    }
+
+    /** Query the latest GitHub Release, download its APK and prompt to install. */
+    private void checkUpdate(final boolean silent) {
+        if (!silent) {
+            bUpdate.setEnabled(false);
+            bUpdate.setText(L("Checking...", "检查中..."));
+            tvStatus.setText(L("Checking GitHub for updates...", "正在检查 GitHub 更新..."));
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(
+                            "https://api.github.com/repos/G291131988/PhoneLink/releases/latest")
+                            .openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(12000);
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("User-Agent", "PhoneLink-Android");
+                    if (conn.getResponseCode() != 200) throw new IOException("HTTP " + conn.getResponseCode());
+                    JSONObject rel = new JSONObject(readText(conn.getInputStream()));
+                    conn.disconnect();
+                    String tag = rel.optString("tag_name", "");
+                    final String ver = tag.startsWith("v") ? tag.substring(1) : tag;
+                    int remoteCode = versionToCode(ver);
+                    int localCode = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                    if (remoteCode <= localCode) {
+                        ui.post(new Runnable() { public void run() {
+                            bUpdate.setEnabled(true);
+                            applyLang();
+                            if (!silent) tvStatus.setText(L("Already up to date", "已是最新版"));
+                        }});
+                        return;
+                    }
+                    String apkUrl = null;
+                    JSONArray assets = rel.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.getJSONObject(i);
+                            if (a.optString("name", "").endsWith(".apk")) {
+                                apkUrl = a.optString("browser_download_url", "");
+                                break;
+                            }
+                        }
+                    }
+                    if (apkUrl == null || apkUrl.isEmpty()) throw new IOException("no APK asset in release");
+                    ui.post(new Runnable() { public void run() {
+                        tvStatus.setText(L("Downloading v" + ver + "...", "正在下载 v" + ver + "..."));
+                    }});
+                    HttpURLConnection dl = (HttpURLConnection) new URL(apkUrl).openConnection();
+                    dl.setConnectTimeout(10000);
+                    dl.setReadTimeout(30000);
+                    dl.setInstanceFollowRedirects(true);
+                    dl.setRequestProperty("User-Agent", "PhoneLink-Android");
+                    if (dl.getResponseCode() != 200) throw new IOException("download HTTP " + dl.getResponseCode());
+                    byte[] apk = readBytes(dl.getInputStream());
+                    dl.disconnect();
+                    installApk(apk);
+                    ui.post(new Runnable() { public void run() {
+                        bUpdate.setEnabled(true);
+                        applyLang();
+                        tvStatus.setText(L("Update v" + ver + " ready - confirm install", "新版 v" + ver + " 已就绪，请确认安装"));
+                    }});
+                } catch (final Exception e) {
+                    ui.post(new Runnable() { public void run() {
+                        bUpdate.setEnabled(true);
+                        applyLang();
+                        if (!silent) tvStatus.setText(L("Update failed: ", "更新失败：") + e.getMessage());
+                    }});
+                }
+            }
+        }, "phonelink-update").start();
     }
 
     private void reconnect() {
         stopCurrentSession();
-        userStopped = false;
         startServer();
         startAutoDiscover();
         tvStatus.setText(L("Reconnecting...", "正在重连..."));
@@ -912,12 +1183,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (!PhoneLinkService.isRunning()) {
+        if (exiting || !PhoneLinkService.isRunning()) {
             if (discoverThread != null) discoverThread.interrupt();
             stopServer();
         } else {
             dbg("activity destroyed, service keeps streaming");
         }
+        if (current == this) current = null;
         super.onDestroy();
     }
 
@@ -929,7 +1201,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 while (!Thread.currentThread().isInterrupted()) {
-                    if (inPcMode || userStopped) {
+                    if (inPcMode) {
                         try { Thread.sleep(400); } catch (InterruptedException ignored) { break; }
                         continue;
                     }
@@ -971,7 +1243,7 @@ public class MainActivity extends Activity {
     // for video, one for audio. The engine writes the CMD lines (ROLE_CLIENT).
 
     private void connectToPc(final String ip) {
-        if (inPcMode || userStopped) return;
+        if (inPcMode) return;
         inPcMode = true;
         stopServer();
         new Thread(new Runnable() {
@@ -983,13 +1255,17 @@ public class MainActivity extends Activity {
                             tvStatus.setText(L("Dialing PC ", "正在拨号 PC ") + ip + ":" + PORT + " ...");
                         }
                     });
-                    Socket v = new Socket(ip, PORT);
-                    v.setTcpNoDelay(true);
-                    Socket a = new Socket(ip, PORT);
-                    a.setTcpNoDelay(true);
-                    startAudioSlot(a, Engine.ROLE_CLIENT);
-                    handleVideo(v, curCamReq < 0 ? -1 : curCamReq, REQ_WIDTH, REQ_HEIGHT,
-                            Engine.ROLE_CLIENT);
+                    if (enableAudio) {
+                        Socket a = new Socket(ip, PORT);
+                        a.setTcpNoDelay(true);
+                        startAudioSlot(a, Engine.ROLE_CLIENT);
+                    }
+                    if (enableVideo) {
+                        Socket v = new Socket(ip, PORT);
+                        v.setTcpNoDelay(true);
+                        handleVideo(v, curCamReq < 0 ? -1 : curCamReq, REQ_WIDTH, REQ_HEIGHT,
+                                Engine.ROLE_CLIENT);
+                    }
                 } catch (Exception e) {
                     ui.post(new Runnable() {
                         public void run() {
@@ -1022,14 +1298,26 @@ public class MainActivity extends Activity {
                 if (as > 0) Engine.stopSlot(as);
                 try { s.close(); } catch (Exception ignored) { }
             } else if (cmd.contains("/v2/video")) {
-                if (userStopped) { try { s.close(); } catch (Exception ignored) { } return; }
+                if (!enableVideo) {
+                    try { s.close(); } catch (Exception ignored) { }
+                    ui.post(new Runnable() { public void run() {
+                        tvStatus.setText(L("Video disabled on phone", "手机端已关闭视频"));
+                    }});
+                    return;
+                }
                 int cam = parseCamera(cmd);
                 int[] wh = parseSize(cmd, REQ_WIDTH, REQ_HEIGHT);
                 jpegQuality = parseQuality(cmd, jpegQuality);
                 curCamReq = cam;
                 handleVideo(s, cam, wh[0], wh[1], Engine.ROLE_SERVER);
             } else if (cmd.contains("/v2/audio")) {
-                if (userStopped) { try { s.close(); } catch (Exception ignored) { } return; }
+                if (!enableAudio) {
+                    try { s.close(); } catch (Exception ignored) { }
+                    ui.post(new Runnable() { public void run() {
+                        tvStatus.setText(L("Audio disabled on phone", "手机端已关闭音频"));
+                    }});
+                    return;
+                }
                 // startAudioSlot hands ownership to the mic thread
                 startAudioSlot(s, Engine.ROLE_SERVER);
             } else {
@@ -1181,6 +1469,11 @@ public class MainActivity extends Activity {
             boolean bound = false;
             if (textureView != null && textureView.isAvailable()) {
                 camera.setPreviewTexture(textureView.getSurfaceTexture());
+                bound = true;
+            } else if (PhoneLinkService.isRunning()) {
+                // TextureView not yet available (EMUI recreation / surface lost):
+                // bind the service-owned SurfaceTexture so EMUI still delivers NV21.
+                camera.setPreviewTexture(PhoneLinkService.surface());
                 bound = true;
             }
             android.util.Log.i("DroidServer", "surface bound=" + bound + " tvAvailable=" + (textureView != null && textureView.isAvailable()));

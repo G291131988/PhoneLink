@@ -74,6 +74,16 @@ public class PhoneLinkService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        android.content.SharedPreferences p =
+                getSharedPreferences("phonelink", MODE_PRIVATE);
+        if (p.getBoolean("exited", false)) {
+            // Explicitly quit by the user: never auto-restart in background.
+            releaseLocks();
+            running = false;
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             releaseLocks();
             running = false;
@@ -151,6 +161,11 @@ public class PhoneLinkService extends Service {
     public void onDestroy() {
         releaseLocks();
         running = false;
+        SurfaceTexture st = keepAliveSurface;
+        if (st != null) {
+            try { st.release(); } catch (Exception ignored) { }
+            keepAliveSurface = null;
+        }
         super.onDestroy();
     }
 

@@ -127,7 +127,24 @@ call "%BT%\aapt.exe" add "%APP%\base.apk" classes.dex
 set "AAPTERR=%ERRORLEVEL%"
 popd
 if not "%AAPTERR%"=="0" (
-  echo [5/5] aapt add FAILED
+  echo [5/5] aapt add classes.dex FAILED
+  exit /b 1
+)
+rem The Rust JNI engine must be packaged too - aapt package rebuilds base.apk
+rem from scratch and drops lib/arm64-v8a/libphonelink_engine.so otherwise.
+set "ENGINE_SO=%APP%\engine\target\aarch64-linux-android\release\libphonelink_engine.so"
+if not exist "%ENGINE_SO%" (
+  echo [5/5] native engine not found: %ENGINE_SO%
+  exit /b 1
+)
+if not exist "%APP%\dexout\lib\arm64-v8a" mkdir "%APP%\dexout\lib\arm64-v8a"
+copy /y "%ENGINE_SO%" "%APP%\dexout\lib\arm64-v8a\libphonelink_engine.so" >nul
+pushd "%APP%\dexout"
+call "%BT%\aapt.exe" add "%APP%\base.apk" lib/arm64-v8a/libphonelink_engine.so
+set "AAPTERR=%ERRORLEVEL%"
+popd
+if not "%AAPTERR%"=="0" (
+  echo [5/5] aapt add native engine FAILED
   exit /b 1
 )
 call "%BT%\zipalign.exe" -f 4 "%APP%\base.apk" "%APP%\aligned.apk"
