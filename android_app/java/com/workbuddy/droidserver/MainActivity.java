@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
     public static final int REQ_HEIGHT = 480;
     public static final int JPEG_QUALITY = 85;
     public static final int SAMPLE_RATE = 16000;
-    public static final String APP_VERSION = "1.2.4";
+    public static final String APP_VERSION = "1.2.6";
 
     // ------------------------------------------------------------ i18n / theme
     /** UI language: 0 = English, 1 = Chinese. Persisted in prefs. */
@@ -178,9 +178,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences("phonelink", MODE_PRIVATE);
+        // EMUI respawns a just-killed foreground Activity; bail out instead of
+        // reviving the service, camera and port 4747 after an explicit exit.
+        if (prefs.getBoolean("exited", false)
+                && System.currentTimeMillis() - prefs.getLong("exit_at", 0L) < 5000L) {
+            finish();
+            android.os.Process.killProcess(android.os.Process.myPid());
+            return;
+        }
         dbgFile = new java.io.File(getExternalFilesDir(null), "engine.log");
         dbg("app started");
-        prefs = getSharedPreferences("phonelink", MODE_PRIVATE);
         lang = prefs.getInt("lang", 0);
         dark = prefs.getBoolean("dark", false);
         setAwake = prefs.getBoolean("awake", false);
@@ -192,7 +200,7 @@ public class MainActivity extends Activity {
         exiting = false;
         current = this;
         // User launched the app again: clear the explicit-quit guard.
-        prefs.edit().putBoolean("exited", false).apply();
+        prefs.edit().putBoolean("exited", false).commit();
         if (setLandscape) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         } // else: follow the system orientation (no forced lock)
@@ -934,18 +942,20 @@ public class MainActivity extends Activity {
         if (as > 0) Engine.stopSlot(as);
     }
 
-    /** Quit completely: release service, wake/wifi locks, sockets and process. */
+    /** Quit completely: release service, wake/wifi locks, sockets and UI. */
     private void exitApp() {
         exiting = true;
-        prefs.edit().putBoolean("exited", true).apply();
+        // commit() (not apply()) so the guard survives an EMUI process respawn.
+        prefs.edit().putBoolean("exited", true)
+                .putLong("exit_at", System.currentTimeMillis()).commit();
         ui.removeCallbacks(autoUpdateTick);
         stopCurrentSession();
         if (discoverThread != null) discoverThread.interrupt();
         stopServer();
         try { PhoneLinkService.stop(this); } catch (Exception ignored) { }
-        finish();
-        android.os.Process.killProcess(android.os.Process.myPid());
-        System.exit(0);
+        finishAndRemoveTask();
+        // Do not killProcess() here: EMUI auto-restarts a killed foreground app,
+        // which previously revived the foreground service and port 4747.
     }
 
     private static final String GITHUB_REPO = "https://github.com/G291131988/PhoneLink";

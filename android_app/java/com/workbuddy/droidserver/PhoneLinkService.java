@@ -82,6 +82,9 @@ public class PhoneLinkService extends Service {
             running = false;
             stopForeground(true);
             stopSelf();
+            // If Android respawns the service process after our kill, exit
+            // immediately so no cached empty process lingers behind.
+            android.os.Process.killProcess(android.os.Process.myPid());
             return START_NOT_STICKY;
         }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
