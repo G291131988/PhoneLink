@@ -8,7 +8,7 @@ Windows 原生客户端（Rust）+ Android 采集端 · 局域网直连 · 免�
 
 ![platform](https://img.shields.io/badge/platform-Windows%20%2B%20Android-0078d4)
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-1.2.2-8ea8db)
+![version](https://img.shields.io/badge/version-1.2.6-8ea8db)
 
 </div>
 
@@ -35,6 +35,14 @@ PhoneLink 让你的安卓手机变成电脑上的**虚拟摄像头**和**麦克�
 - **USB / 局域网双通道**，USB 模式不占 Wi-Fi 带宽
 - **纯 Rust 内核**，无 C++ 依赖，无 Electron，进程内存占用极低
 - **PL 品牌图标**：窗口标题栏、任务栏、EXE 文件资源全部统一
+- **手机端全自动**：推流由电脑端控制，支持视频/音频独立开关、一键彻底退出（不残留后台服务）
+- **GitHub 更新**：手机端内置 Star 直达、检查更新与自动更新（从 Releases 拉取 APK）
+
+---
+
+## 下载
+
+直接到 [Releases](https://github.com/G291131988/PhoneLink/releases/latest) 下载已签名的 `PhoneLink.apk`；手机端「检查更新」也可自动获取最新版本。PC 端可自行按下方步骤编译。
 
 ---
 
@@ -107,7 +115,7 @@ build_apk.bat
 
 ## 版本管理机制
 
-版本号是**单一数据源**驱动的：根目录的 `VERSION` 文件（当前 `1.2.2`）。
+版本号是**单一数据源**驱动的：根目录的 `VERSION` 文件（当前 `1.2.6`）。
 
 - **PC 端**：`rust_dc/build.rs` 在编译期读取 `VERSION`，注入为 `PHONELINK_VERSION` 常量，界面标题栏直接使用 `env!("PHONELINK_VERSION")`
 - **手机端**：`bump_version.py` 把同一数字写入 `AndroidManifest.xml` 的 `versionName` / `versionCode`，以及 `MainActivity.APP_VERSION`
@@ -121,7 +129,7 @@ python bump_version.py --sync    # 只同步双端，不升版本
 python bump_version.py --show    # 查看当前状态
 ```
 
-`versionCode` 由 `major*10000 + minor*100 + patch` 推导（`1.2.2` → `10202`）。
+`versionCode` 由 `major*10000 + minor*100 + patch` 推导（`1.2.6` → `10206`）。
 
 ---
 
