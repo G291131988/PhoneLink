@@ -117,7 +117,7 @@ build_apk.bat
 
 ## 版本管理机制
 
-版本号是**单一数据源**驱动的：根目录的 `VERSION` 文件（当前 `1.2.6`）。
+版本号是**单一数据源**驱动的：根目录的 `VERSION` 文件（当前 `1.2.8`）。
 
 - **PC 端**：`rust_dc/build.rs` 在编译期读取 `VERSION`，注入为 `PHONELINK_VERSION` 常量，界面标题栏直接使用 `env!("PHONELINK_VERSION")`
 - **手机端**：`bump_version.py` 把同一数字写入 `AndroidManifest.xml` 的 `versionName` / `versionCode`，以及 `MainActivity.APP_VERSION`
@@ -224,7 +224,7 @@ PhoneLink/
 ├── bump_version.py          # 双端版本同步 / 自动递增
 ├── verify_build.py          # EXE 图标真实性校验
 ├── rust_dc/                 # PC 客户端（Rust + Win32）
-│   ├── src/{main,ui,video,audio,protocol,winapi}.rs
+│   ├── src/{main,ui,video,audio,protocol,winapi,agent}.rs
 │   ├── build.rs             # 注入 PHONELINK_VERSION
 │   └── set_pl_icon.py       # PE 资源图标注入
 └── android_app/             # Android 采集端
