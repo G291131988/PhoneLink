@@ -1,4 +1,4 @@
-//! Minimal Win32 wrappers for the named shared memory / events used by DroidCam.
+//! Minimal Win32 wrappers for the named shared memory / events of the installed virtual drivers.
 //! No external crates: direct FFI to kernel32.dll.
 
 use std::ffi::CString;
@@ -99,7 +99,7 @@ impl Drop for SharedMemory {
     }
 }
 
-/// A Win32 event object (manual reset, initially signaled, like DroidCam's).
+/// A Win32 event object (manual reset, initially signaled).
 pub struct WinEvent {
     handle: OwnedHandle,
 }
@@ -130,7 +130,7 @@ impl WinEvent {
         unsafe { WaitForSingleObject(self.handle.as_raw_handle(), ms) == WAIT_OBJECT_0 }
     }
 
-    /// Wait, ignoring timeout (matches DroidCam's best-effort 5ms wait).
+    /// Wait, ignoring timeout errors (best-effort wait).
     pub fn wait_best_effort(&self, ms: u32) {
         let r = unsafe { WaitForSingleObject(self.handle.as_raw_handle(), ms) };
         if r != WAIT_OBJECT_0 && r != WAIT_TIMEOUT {
@@ -139,7 +139,7 @@ impl WinEvent {
     }
 }
 
-/// Video IPC bundle matching FUN_00433d10.
+/// Video shared-memory IPC bundle.
 pub struct VideoIpc {
     pub write_evt: WinEvent,
     pub src2_evt: WinEvent,
@@ -172,7 +172,7 @@ impl VideoIpc {
     }
 }
 
-/// Audio IPC bundle matching FUN_004304f0.
+/// Audio shared-memory IPC bundle.
 pub struct AudioIpc {
     pub shm: SharedMemory,
 }

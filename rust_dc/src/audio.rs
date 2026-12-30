@@ -1,4 +1,4 @@
-//! Audio pipeline: TCP "-@v02" Speex / "-@pc16" raw PCM -> 16 kHz mono s16le -> DroidCam_vad_mmap.
+//! Audio pipeline: TCP "-@v02" Speex / "-@pcm" raw PCM -> 16 kHz mono s16le -> virtual microphone shm.
 
 use crate::protocol::{cmd_audio, send_cmd, AudioMode, AudioStream};
 use crate::winapi::AudioIpc;

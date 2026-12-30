@@ -1,4 +1,4 @@
-//! Win32 GUI mimicking the original DroidCam Client look.
+//! Win32 GUI for the PhoneLink desktop client.
 //! Pure FFI (user32/gdi32) - no GUI crates, keeps the binary self-contained.
 //!
 //! Layout:

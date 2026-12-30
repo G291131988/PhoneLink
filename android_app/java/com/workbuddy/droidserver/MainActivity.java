@@ -45,7 +45,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * PhoneLink phone app - DroidCam-protocol server, Rust engine edition.
+ * PhoneLink phone app - local TCP capture server, Rust engine edition.
  *
  * Division of labor:
  *   Java (this file): activity/UI, camera lifecycle (EMUI requires the main
@@ -54,7 +54,7 @@ import org.json.JSONObject;
  *   Rust (Engine JNI): stream headers, NV21 rotation + JPEG encode off the UI
  *     thread, frame pump, CTL control-line reader, audio packets. See Engine.java.
  *
- * Wire protocol (verified against DroidCam Client 6.5.3):
+ * Wire protocol (PhoneLink LAN / USB):
  *   Video: "CMD /v2/video.4/WxH" -> 9B header [w BE][h BE][0x21][magic LE]
  *          then per frame [4B len LE][JPEG]
  *   Audio: "CMD /v2/audio" -> 6B "-@pcm" + subframes(2)
@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
     public static final int REQ_HEIGHT = 480;
     public static final int JPEG_QUALITY = 85;
     public static final int SAMPLE_RATE = 16000;
-    public static final String APP_VERSION = "1.2.6";
+    public static final String APP_VERSION = "1.2.7";
 
     // ------------------------------------------------------------ i18n / theme
     /** UI language: 0 = English, 1 = Chinese. Persisted in prefs. */

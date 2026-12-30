@@ -157,6 +157,63 @@ phonelink.exe --host 192.168.0.101 --port 4747 --width 1920 --height 1080
 
 ---
 
+## 给 AI Agent / 大模型调用
+
+PC 端除了 GUI 与命令行，还提供两种**仅本机**的机器可读接口，供大模型、Agent 或自动化脚本直接调用手机摄像头/麦克风：
+
+### 方式一：MCP Server（推荐，stdio）
+
+```bash
+phonelink.exe --mcp
+```
+
+在 MCP 客户端（Claude Desktop、WorkBuddy 等）配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "phonelink": {
+      "command": "C:\\path\\to\\phonelink.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+暴露 6 个工具：
+
+| 工具 | 作用 |
+|---|---|
+| `phonelink_status` | 查询连接状态、分辨率、帧状态与 FPS 文本 |
+| `phonelink_start` | 连接手机并开始推流（可选 `host` / `port` / `width` / `height` / `camera` / `quality` / `video` / `audio` / `usb`） |
+| `phonelink_stop` | 停止推流并释放摄像头/麦克风 |
+| `phonelink_capture_frame` | 返回最新一帧 base64 JPEG（MCP `image` 内容块），可直接交给多模态模型看图 |
+| `phonelink_set_camera` | 切换 `front` / `back` / 摄像头序号 |
+| `phonelink_ctl` | 发送 `CTL` 控制命令（如 `torch` 切换手电筒） |
+
+MCP 协议走 stdio，所有日志输出到 stderr，stdout 只含 JSON-RPC 消息。
+
+### 方式二：本地 HTTP JSON API
+
+```bash
+phonelink.exe --api                # 默认 127.0.0.1:4748
+phonelink.exe --api 127.0.0.1:4800 # 自定义本机端口
+```
+
+| 端点 | 说明 |
+|---|---|
+| `GET /status` | 状态 JSON |
+| `GET /frame.jpg` | 最新一帧 JPEG 原图 |
+| `GET /frame` | 同上，返回含 base64 与宽高的 JSON |
+| `POST /start` | JSON body 可带 `host`、`port`、`camera`、`width`、`height`、`quality`、`video`、`audio`、`usb` |
+| `POST /stop` | 停止推流 |
+| `POST /camera` | `{"camera":"front"}` |
+| `POST /ctl` | `{"cmd":"torch"}` |
+
+> **安全边界**：接口默认只监听 `127.0.0.1`，不对外网开放、不经过任何云端；也不会自动开启采集，必须由 Agent / 用户显式调用 `start` 才推流。请勿把绑定地址改为 `0.0.0.0`。
+
+---
+
 ## 目录结构
 
 ```

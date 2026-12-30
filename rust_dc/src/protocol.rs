@@ -1,4 +1,4 @@
-//! DroidCam TCP wire protocol (verified against DroidCamApp 6.5.3 + live phone).
+//! PhoneLink local TCP wire protocol (LAN / USB).
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -6,7 +6,7 @@ use std::net::TcpStream;
 pub const VIDEO_MAGIC_MASK: u32 = 0xe8f5;
 pub const AUDIO_SUBFRAME_SIZE: usize = 70;
 pub const AUDIO_HEADER_SPEEX: &[u8; 5] = b"-@v02";
-/// droidcam-rs extension: raw 16kHz mono s16le PCM subframes (our own Android app).
+/// PhoneLink extension: raw 16kHz mono s16le PCM subframes (our own Android app).
 pub const AUDIO_HEADER_PCM: &[u8; 5] = b"-@pcm";
 pub const PCM_SUBFRAME_SIZE: usize = 640; // 320 samples * 2 bytes = 20 ms @ 16 kHz
 

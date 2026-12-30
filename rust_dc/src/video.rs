@@ -1,4 +1,4 @@
-//! Video pipeline: TCP MJPEG -> JPEG decode -> packed 24-bit RGB/BGR -> DroidCam_vcd_mmap.
+//! Video pipeline: TCP MJPEG -> JPEG decode -> packed 24-bit RGB/BGR -> virtual camera shm.
 
 use crate::protocol::{cmd_video, send_cmd, VideoStream};
 use crate::winapi::VideoIpc;
@@ -197,7 +197,7 @@ pub fn run_connected(
             }
             drop(dec);
 
-            // Match original FUN_00433d10: 3 bytes per pixel packed tightly.
+            // Pack 3 bytes per pixel tightly for the shared-memory frame buffer.
             // In-place RGB->BGR swap (the old per-pixel extend_from_slice loop
             // cost ~15 ms/frame at 1080p).
             if cfg.bgr {

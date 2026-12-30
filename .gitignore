@@ -5,7 +5,6 @@ android_app/engine/target/
 
 # ---- 构建产物 ----
 rust_dc/phonelink.exe
-rust_dc/droidcam-rs.exe
 rust_dc/pl.ico.bak
 *.exe
 *.dll
@@ -61,7 +60,6 @@ dc_shm_c/
 gdi_probe/
 probe_app/
 downloads_backup_*/
-DroidCam_Protocol_Spec.txt
 
 # ---- Python ----
 __pycache__/

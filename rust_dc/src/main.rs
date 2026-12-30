@@ -1,9 +1,9 @@
-//! PhoneLink: free local phone-camera client (Rust), reusing official virtual drivers.
+//! PhoneLink: free local phone-camera client (Rust), using the installed virtual drivers.
 //!
-//! Protocol verified against DroidCam Client 6.5.3 (REA/Ghidra + live iPhone/Android probe).
-//! Video: CMD /v2/video.4/WxH -> 9B header + 4B len + MJPEG -> packed 24bpp -> DroidCam_vcd_mmap
-//! Audio: CMD /v2/audio -> "-@v02" + N*70B Speex NB -> 8kHz PCM -> DroidCam_vad_mmap
+//! Video: CMD /v2/video.4/WxH -> 9B header + 4B len + MJPEG -> packed 24bpp -> virtual camera shm
+//! Audio: CMD /v2/audio -> "-@v02" / "-@pcm" subframes -> PCM -> virtual microphone shm
 
+mod agent;
 mod audio;
 mod protocol;
 mod ui;
@@ -31,6 +31,8 @@ struct Cli {
     camera: Option<String>,
     usb: bool,
     quality: u16,
+    mcp: bool,
+    api: Option<String>,
 }
 
 impl Default for Cli {
@@ -51,6 +53,8 @@ impl Default for Cli {
             camera: None,
             usb: false,
             quality: 85,
+            mcp: false,
+            api: None,
         }
     }
 }
@@ -82,6 +86,17 @@ fn parse_args() -> Result<Cli, String> {
             "--video-only" => c.video_only = true,
             "--audio-only" => c.audio_only = true,
             "--dry-run" => c.dry_run = true,
+            "--mcp" => c.mcp = true,
+            "--api" => {
+                let mut addr = "127.0.0.1:4748".to_string();
+                if let Some(next) = args.get(i + 1) {
+                    if !next.starts_with("--") {
+                        addr = next.clone();
+                        i += 1;
+                    }
+                }
+                c.api = Some(addr);
+            }
             "-h" | "--help" => {
                 println!(
                     "PhoneLink [options]\n\
@@ -100,7 +115,9 @@ fn parse_args() -> Result<Cli, String> {
                      \x20 --dry-run         decode only, do not write shared memory\n\
                      \x20 --preview PATH    save first video frame as BMP\n\
                      \x20 --wav PATH        save first audio packet as WAV\n\
-                     \x20 Press Enter or Ctrl+C to stop."
+                     \x20 --mcp             MCP server over stdio (for AI agents)\n\
+                     \x20 --api [ADDR]      local HTTP JSON API (default 127.0.0.1:4748)\n\
+                     \x20 Press Enter or Ctrl+C to stop (CLI mode)."
                 );
                 std::process::exit(0);
             }
@@ -176,7 +193,7 @@ extern "system" {
 }
 
 fn main() {
-    // No arguments -> GUI (mimics DroidCam Client); any argument -> CLI mode.
+    // No arguments -> GUI mode; any argument -> CLI / agent mode.
     if env::args().count() <= 1 {
         // GUI mode: drop the console window (double-click shows a black box)
         unsafe { FreeConsole(); }
@@ -190,6 +207,37 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let a = agent::Agent::new();
+    {
+        let mut ac = a.cfg.lock().unwrap();
+        ac.host = cfg.host.clone();
+        ac.port = cfg.port;
+        ac.width = cfg.width;
+        ac.height = cfg.height;
+        ac.camera = cfg.camera.clone();
+        ac.quality = cfg.quality;
+        ac.bgr = cfg.bgr;
+        ac.boost = cfg.boost;
+        ac.rate = cfg.rate;
+        ac.video = !cfg.audio_only;
+        ac.audio = !cfg.video_only;
+        ac.usb = cfg.usb;
+        ac.dry_run = cfg.dry_run;
+    }
+    if cfg.mcp {
+        if let Err(e) = agent::run_mcp(a) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(ref bind) = cfg.api {
+        if let Err(e) = agent::run_http(a, bind) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut host = cfg.host.clone();
     if cfg.usb {
         if let Err(e) = adb_forward(cfg.port) {
@@ -200,7 +248,8 @@ fn main() {
         host = "127.0.0.1".to_string();
     }
     println!(
-        "PhoneLink 1.0 | {}:{} | {}x{} | {} | boost={} | dry_run={}",
+        "PhoneLink {} | {}:{} | {}x{} | {} | boost={} | dry_run={}",
+        env!("PHONELINK_VERSION"),
         host, cfg.port, cfg.width, cfg.height,
         if cfg.bgr { "BGR24" } else { "RGB24" }, cfg.boost, cfg.dry_run
     );

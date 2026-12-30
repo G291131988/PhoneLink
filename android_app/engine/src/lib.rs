@@ -1,7 +1,7 @@
 //! PhoneLink Android engine — Rust core loaded into the APK via JNI.
 //!
-//! Responsibilities (all wire-format work lives here, mirroring the DroidCam
-//! protocol we reverse-engineered):
+//! Responsibilities (all wire-format work lives here, implementing the
+//! PhoneLink local TCP protocol):
 //!   * video: 9-byte stream header [w u16 BE][h u16 BE][fmt 0x21][magic 0x307fe8f5 LE]
 //!            then per frame [4B len LE][JPEG], JPEG encoded in Rust on the
 //!            engine thread (main thread only copies NV21 into the queue)
