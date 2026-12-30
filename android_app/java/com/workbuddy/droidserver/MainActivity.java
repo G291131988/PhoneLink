@@ -1,10 +1,8 @@
 package com.workbuddy.droidserver;
 
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.ContentValues;
 import android.content.Intent;
-import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.graphics.ImageFormat;
 import android.hardware.Camera;
@@ -73,7 +71,7 @@ public class MainActivity extends Activity {
     public static final int REQ_HEIGHT = 480;
     public static final int JPEG_QUALITY = 85;
     public static final int SAMPLE_RATE = 16000;
-    public static final String APP_VERSION = "1.2.8";
+    public static final String APP_VERSION = "1.2.9";
 
     // ------------------------------------------------------------ i18n / theme
     /** UI language: 0 = English, 1 = Chinese. Persisted in prefs. */
@@ -1019,8 +1017,8 @@ public class MainActivity extends Activity {
         }});
     }
 
-    /** Write the downloaded APK into the public Downloads folder. */
-    private boolean saveApkToDownloads(final byte[] apk, final String ver) {
+    /** Write the downloaded APK into the public Downloads folder and return its content URI. */
+    private Uri saveApkToDownloads(final byte[] apk, final String ver) {
         String name = "PhoneLink-v" + ver + ".apk";
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1028,64 +1026,58 @@ public class MainActivity extends Activity {
                 cv.put(MediaStore.Downloads.DISPLAY_NAME, name);
                 cv.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
                 cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                cv.put(MediaStore.Downloads.IS_PENDING, 1);
                 Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (uri == null) return false;
+                if (uri == null) return null;
                 OutputStream out = getContentResolver().openOutputStream(uri);
                 try { out.write(apk); out.flush(); } finally { out.close(); }
-            } else {
-                java.io.File dir = Environment.getExternalStoragePublicDirectory(
-                        Environment.DIRECTORY_DOWNLOADS);
-                if (!dir.exists()) dir.mkdirs();
-                OutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name));
-                try { out.write(apk); out.flush(); } finally { out.close(); }
+                cv.clear();
+                cv.put(MediaStore.Downloads.IS_PENDING, 0);
+                getContentResolver().update(uri, cv, null, null);
+                return uri;
             }
-            return true;
+            java.io.File dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS);
+            if (!dir.exists()) dir.mkdirs();
+            OutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name));
+            try { out.write(apk); out.flush(); } finally { out.close(); }
+            return null;
         } catch (Exception e) {
             Log.e("DroidServer", "[update] save APK to Downloads failed", e);
-            return false;
+            return null;
         }
     }
 
-    private void installApk(final byte[] apk) throws IOException {
-        PackageInstaller pi = getPackageManager().getPackageInstaller();
-        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
-                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        int sid = pi.createSession(params);
-        PackageInstaller.Session session = pi.openSession(sid);
-        try {
-            OutputStream out = session.openWrite("PhoneLink.apk", 0, apk.length);
-            try {
-                out.write(apk);
-                out.flush();
-                session.fsync(out);
-            } finally {
-                out.close();
-            }
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent pending = PendingIntent.getActivity(
-                    this, sid, new Intent(this, MainActivity.class), flags);
-            session.commit(pending.getIntentSender());
-        } finally {
-            session.close();
-        }
-    }
-
-    /** Install silently if allowed, otherwise save the APK for manual install. */
+    /**
+     * Open the system package installer via ACTION_VIEW on the saved APK.
+     * This works on EMUI/HarmonyOS where PackageInstaller.commit() from the
+     * same app can be silently aborted without showing a confirmation screen.
+     */
     private void installOrSaveApk(final byte[] apk, final String ver) {
+        final Uri uri = saveApkToDownloads(apk, ver);
         boolean canInstall = Build.VERSION.SDK_INT < 26
                 || getPackageManager().canRequestPackageInstalls();
-        if (canInstall) {
+        if (canInstall && uri != null && Build.VERSION.SDK_INT >= 29) {
             try {
-                installApk(apk);
-                showUpdateMsg(L("Update v" + ver + " ready - confirm install",
-                        "新版 v" + ver + " 已就绪，请确认安装"));
+                ui.post(new Runnable() { public void run() {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Log.e("DroidServer", "[update] ACTION_VIEW install failed", e);
+                    }
+                }});
+                showUpdateMsg(L("Update v" + ver + " ready - tap Install in the system dialog",
+                        "新版 v" + ver + " 已就绪，请在系统安装页点「安装」"));
                 return;
             } catch (Exception e) {
-                Log.e("DroidServer", "[update] PackageInstaller failed", e);
+                Log.e("DroidServer", "[update] install setup failed", e);
             }
         }
-        if (saveApkToDownloads(apk, ver)) {
+        if (uri != null || Build.VERSION.SDK_INT < 29) {
             showUpdateMsg(L("Update v" + ver + " saved to Downloads/PhoneLink-v" + ver
                     + ".apk - tap to install",
                     "新版 v" + ver + " 已存到「下载/PhoneLink-v" + ver
