@@ -2,6 +2,7 @@ package com.workbuddy.droidserver;
 
 import android.app.Activity;
 import android.app.PendingIntent;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
@@ -11,10 +12,13 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -69,7 +73,7 @@ public class MainActivity extends Activity {
     public static final int REQ_HEIGHT = 480;
     public static final int JPEG_QUALITY = 85;
     public static final int SAMPLE_RATE = 16000;
-    public static final String APP_VERSION = "1.2.7";
+    public static final String APP_VERSION = "1.2.8";
 
     // ------------------------------------------------------------ i18n / theme
     /** UI language: 0 = English, 1 = Chinese. Persisted in prefs. */
@@ -100,7 +104,7 @@ public class MainActivity extends Activity {
     private static final int COLOR_PREVIEW = 0xFF000000;       // video surface card
 
     // UI controls (fields so applyLang/applyTheme can restyle them)
-    private TextView tvTitle, tvStatus, tvIp, tvStats, tvProLabel;
+    private TextView tvTitle, tvStatus, tvIp, tvStats, tvProLabel, tvUpdate;
     private Button bSnap, bExit, bStar, bUpdate, bZoomOut, bZoomIn, bLed, bAf, bSwitch, bReconnect, bSettings;
     private Button bAwake, bBright, bLandscape, bLang, bTheme, pcBtn;
     private CheckBox cbVideo, cbAudio, cbAutoUpdate;
@@ -324,6 +328,16 @@ public class MainActivity extends Activity {
                         LinearLayout.LayoutParams.WRAP_CONTENT);
         linkRowLp.topMargin = dp(8);
         root.addView(linkRow, linkRowLp);
+
+        // Dedicated update message row (never overwritten by live stream stats)
+        tvUpdate = new TextView(this);
+        tvUpdate.setTextSize(12);
+        tvUpdate.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tvUpdateLp =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        tvUpdateLp.topMargin = dp(6);
+        root.addView(tvUpdate, tvUpdateLp);
 
         // Stream gates + auto-update checkbox row
         checkRow = new LinearLayout(this);
@@ -677,6 +691,7 @@ public class MainActivity extends Activity {
         tvIp.setTextColor(sub);
         tvStats.setTextColor(sub);
         tvProLabel.setTextColor(sub);
+        tvUpdate.setTextColor(sub);
         pcIp.setTextColor(text);
         pcIp.setHintTextColor(sub);
         pcIp.setBackground(rounded(second, dp(12)));
@@ -995,6 +1010,42 @@ public class MainActivity extends Activity {
         return bos.toByteArray();
     }
 
+    /** Update feedback on its own row so live stream stats never hide it. */
+    private void showUpdateMsg(final String msg) {
+        Log.i("DroidServer", "[update] " + msg);
+        ui.post(new Runnable() { public void run() {
+            tvUpdate.setText(msg);
+            tvUpdate.setVisibility(View.VISIBLE);
+        }});
+    }
+
+    /** Write the downloaded APK into the public Downloads folder. */
+    private boolean saveApkToDownloads(final byte[] apk, final String ver) {
+        String name = "PhoneLink-v" + ver + ".apk";
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+                cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return false;
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                try { out.write(apk); out.flush(); } finally { out.close(); }
+            } else {
+                java.io.File dir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                OutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name));
+                try { out.write(apk); out.flush(); } finally { out.close(); }
+            }
+            return true;
+        } catch (Exception e) {
+            Log.e("DroidServer", "[update] save APK to Downloads failed", e);
+            return false;
+        }
+    }
+
     private void installApk(final byte[] apk) throws IOException {
         PackageInstaller pi = getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
@@ -1011,7 +1062,7 @@ public class MainActivity extends Activity {
                 out.close();
             }
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (android.os.Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pending = PendingIntent.getActivity(
                     this, sid, new Intent(this, MainActivity.class), flags);
             session.commit(pending.getIntentSender());
@@ -1020,12 +1071,37 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Query the latest GitHub Release, download its APK and prompt to install. */
+    /** Install silently if allowed, otherwise save the APK for manual install. */
+    private void installOrSaveApk(final byte[] apk, final String ver) {
+        boolean canInstall = Build.VERSION.SDK_INT < 26
+                || getPackageManager().canRequestPackageInstalls();
+        if (canInstall) {
+            try {
+                installApk(apk);
+                showUpdateMsg(L("Update v" + ver + " ready - confirm install",
+                        "新版 v" + ver + " 已就绪，请确认安装"));
+                return;
+            } catch (Exception e) {
+                Log.e("DroidServer", "[update] PackageInstaller failed", e);
+            }
+        }
+        if (saveApkToDownloads(apk, ver)) {
+            showUpdateMsg(L("Update v" + ver + " saved to Downloads/PhoneLink-v" + ver
+                    + ".apk - tap to install",
+                    "新版 v" + ver + " 已存到「下载/PhoneLink-v" + ver
+                    + ".apk」，点开安装即可；也可在系统设置中允许安装未知应用后点检查更新"));
+        } else {
+            showUpdateMsg(L("Update v" + ver + " downloaded but cannot install",
+                    "新版 v" + ver + " 已下载，但无法自动安装，请手动授权安装"));
+        }
+    }
+
+    /** Query the latest GitHub Release, download its APK via reachable mirrors, and install. */
     private void checkUpdate(final boolean silent) {
         if (!silent) {
             bUpdate.setEnabled(false);
             bUpdate.setText(L("Checking...", "检查中..."));
-            tvStatus.setText(L("Checking GitHub for updates...", "正在检查 GitHub 更新..."));
+            showUpdateMsg(L("Checking GitHub for updates...", "正在检查 GitHub 更新..."));
         }
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1033,8 +1109,8 @@ public class MainActivity extends Activity {
                     HttpURLConnection conn = (HttpURLConnection) new URL(
                             "https://api.github.com/repos/G291131988/PhoneLink/releases/latest")
                             .openConnection();
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(12000);
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(15000);
                     conn.setRequestProperty("Accept", "application/vnd.github+json");
                     conn.setRequestProperty("User-Agent", "PhoneLink-Android");
                     if (conn.getResponseCode() != 200) throw new IOException("HTTP " + conn.getResponseCode());
@@ -1048,45 +1124,70 @@ public class MainActivity extends Activity {
                         ui.post(new Runnable() { public void run() {
                             bUpdate.setEnabled(true);
                             applyLang();
-                            if (!silent) tvStatus.setText(L("Already up to date", "已是最新版"));
                         }});
+                        if (!silent) showUpdateMsg(L("Already up to date", "已是最新版"));
                         return;
                     }
                     String apkUrl = null;
+                    long assetId = 0;
                     JSONArray assets = rel.optJSONArray("assets");
                     if (assets != null) {
                         for (int i = 0; i < assets.length(); i++) {
                             JSONObject a = assets.getJSONObject(i);
                             if (a.optString("name", "").endsWith(".apk")) {
                                 apkUrl = a.optString("browser_download_url", "");
+                                assetId = a.optLong("id", 0);
                                 break;
                             }
                         }
                     }
                     if (apkUrl == null || apkUrl.isEmpty()) throw new IOException("no APK asset in release");
-                    ui.post(new Runnable() { public void run() {
-                        tvStatus.setText(L("Downloading v" + ver + "...", "正在下载 v" + ver + "..."));
-                    }});
-                    HttpURLConnection dl = (HttpURLConnection) new URL(apkUrl).openConnection();
-                    dl.setConnectTimeout(10000);
-                    dl.setReadTimeout(30000);
-                    dl.setInstanceFollowRedirects(true);
-                    dl.setRequestProperty("User-Agent", "PhoneLink-Android");
-                    if (dl.getResponseCode() != 200) throw new IOException("download HTTP " + dl.getResponseCode());
-                    byte[] apk = readBytes(dl.getInputStream());
-                    dl.disconnect();
-                    installApk(apk);
+                    // GitHub release CDN (github.com) can be unreachable on some networks;
+                    // the official API asset endpoint usually works there, with a mirror fallback.
+                    String[] sources = {
+                        assetId > 0 ? "https://api.github.com/repos/G291131988/PhoneLink/releases/assets/"
+                                + assetId : "",
+                        apkUrl,
+                        "https://ghproxy.net/" + apkUrl
+                    };
+                    showUpdateMsg(L("Downloading v" + ver + "...", "正在下载 v" + ver + "..."));
+                    byte[] apk = null;
+                    IOException lastErr = null;
+                    for (String u : sources) {
+                        if (u == null || u.isEmpty()) continue;
+                        try {
+                            HttpURLConnection dl = (HttpURLConnection) new URL(u).openConnection();
+                            dl.setConnectTimeout(12000);
+                            dl.setReadTimeout(30000);
+                            dl.setInstanceFollowRedirects(true);
+                            dl.setRequestProperty("User-Agent", "PhoneLink-Android");
+                            if (u.startsWith("https://api.github.com/"))
+                                dl.setRequestProperty("Accept", "application/octet-stream");
+                            if (dl.getResponseCode() != 200)
+                                throw new IOException("download HTTP " + dl.getResponseCode());
+                            byte[] b = readBytes(dl.getInputStream());
+                            dl.disconnect();
+                            if (b.length < 50000) throw new IOException("APK too small: " + b.length);
+                            apk = b;
+                            break;
+                        } catch (IOException e) {
+                            lastErr = e;
+                            Log.w("DroidServer", "[update] source failed: " + u, e);
+                        }
+                    }
+                    if (apk == null) throw lastErr;
+                    installOrSaveApk(apk, ver);
                     ui.post(new Runnable() { public void run() {
                         bUpdate.setEnabled(true);
                         applyLang();
-                        tvStatus.setText(L("Update v" + ver + " ready - confirm install", "新版 v" + ver + " 已就绪，请确认安装"));
                     }});
                 } catch (final Exception e) {
+                    Log.e("DroidServer", "[update] checkUpdate failed", e);
                     ui.post(new Runnable() { public void run() {
                         bUpdate.setEnabled(true);
                         applyLang();
-                        if (!silent) tvStatus.setText(L("Update failed: ", "更新失败：") + e.getMessage());
                     }});
+                    if (!silent) showUpdateMsg(L("Update failed: ", "更新失败：") + e.getMessage());
                 }
             }
         }, "phonelink-update").start();
