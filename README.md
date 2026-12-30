@@ -44,6 +44,8 @@ PhoneLink 让你的安卓手机变成电脑上的**虚拟摄像头**和**麦克�
 
 直接到 [Releases](https://github.com/G291131988/PhoneLink/releases/latest) 下载已签名的 `PhoneLink.apk`；手机端「检查更新」也可自动获取最新版本。PC 端可自行按下方步骤编译。
 
+> 安装前可校验 APK 签名指纹，方法见 [SECURITY.md](SECURITY.md)。
+
 ---
 
 ## 架构
@@ -109,7 +111,7 @@ build_apk.bat
 
 产物：`android_app/PhoneLink.apk`
 
-> `build_apk.bat` 依赖 Android SDK 路径，请先在 `android_app/local.properties` 中配置 `sdk.dir`。
+> `build_apk.bat` 依赖同目录下的 `android_sdk/`。签名密钥**不入库**：首次构建会自动在本地生成 `android_app/debug.keystore`，也可通过环境变量 `ANDROID_KEYSTORE` / `ANDROID_KEYSTORE_PASS` / `ANDROID_KEY_ALIAS` 指定自己的 keystore。请务必备份该密钥，否则已安装用户无法通过应用内更新覆盖升级。
 
 ---
 
@@ -178,15 +180,25 @@ PhoneLink/
 
 ## 致谢
 
-本项目的 PC 端**复用**了官方发布的虚拟摄像头 / 虚拟麦克风驱动（`DroidCam_vcd` / `DroidCam_vad`），并与之已发布的客户端协议保持兼容，以便用户可以无缝替换。
+本项目的 PC 端对接单独安装的虚拟摄像头 / 虚拟麦克风驱动（`DroidCam_vcd` / `DroidCam_vad`）的共享内存接口，并与之已发布的局域网客户端协议保持兼容，以便用户可以无缝替换。
 
-**本仓库不包含、不分发任何第三方驱动的二进制文件**；使用前请自行从官方渠道获取安装。
+**PhoneLink 是独立、非官方的开源项目，与 Dev47Apps（DroidCam）及其关联方无任何隶属、背书或维护关系；"DroidCam" 为其各自所有者的商标，此处仅用于说明互操作目标。**
+
+**本仓库不包含、不分发、不修改任何第三方驱动的二进制文件、内核组件或专有代码**；使用前请自行从官方渠道获取安装。第三方开源依赖及其许可见 [NOTICE](NOTICE)。
 
 ---
 
 ## 免责声明
 
 本项目仅供学习研究与个人使用。作者不对因使用本软件造成的任何损失负责。请遵守所在地法律法规，不要将其用于任何非法或侵犯他人隐私的用途。
+
+## 合规与项目文档
+
+- [LICENSE](LICENSE) — MIT 许可证
+- [NOTICE](NOTICE) — 第三方依赖许可清单与 IJG 署名、非官方声明
+- [PRIVACY_POLICY.md](PRIVACY_POLICY.md) — 隐私政策（本地直连、无云端、权限说明）
+- [SECURITY.md](SECURITY.md) — 安全漏洞报告与 APK 签名指纹校验
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 贡献指南与 PR 检查清单
 
 ## License
 

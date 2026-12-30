@@ -29,14 +29,16 @@ android_app/local.properties
 
 # ---- Android SDK（体积巨大，不入库）----
 android_sdk/
+# 签名私钥绝不入库（含 debug/release keystore，请本地安全备份）
 *.keystore
-!android_app/debug.keystore
+*.jks
 
 # ---- 版本戳（本地构建状态，不入库）----
 .buildstamp
 
 # ---- 调试截图 / 录像 / 临时文件 ----
 *.png
+!android_app/res/**/*.png
 *.jpg
 *.jpeg
 *.bmp

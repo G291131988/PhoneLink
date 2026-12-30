@@ -153,10 +153,27 @@ if errorlevel 1 (
   exit /b 1
 )
 if exist "%APP%\PhoneLink.apk" del "%APP%\PhoneLink.apk"
-rem the signing alias in debug.keystore is "droidserver" (not the usual
-rem "androiddebugkey"), and the store password is "android"
-call "%BT%\apksigner.bat" sign --ks "%APP%\debug.keystore" --ks-pass pass:android ^
-  --key-pass pass:android --ks-key-alias droidserver ^
+rem Signing key is NEVER committed to git. Use ANDROID_KEYSTORE /
+rem ANDROID_KEYSTORE_PASS / ANDROID_KEY_ALIAS to point at your own key,
+rem otherwise a local debug keystore is generated next to this script.
+if "%ANDROID_KEYSTORE%"=="" set "ANDROID_KEYSTORE=%APP%\debug.keystore"
+if "%ANDROID_KEYSTORE_PASS%"=="" set "ANDROID_KEYSTORE_PASS=android"
+if "%ANDROID_KEY_ALIAS%"=="" set "ANDROID_KEY_ALIAS=droidserver"
+if not exist "%ANDROID_KEYSTORE%" (
+  echo [5/5] no signing keystore found, generating local key: %ANDROID_KEYSTORE%
+  call "%JAVA_HOME%\bin\keytool.exe" -genkeypair -v ^
+    -keystore "%ANDROID_KEYSTORE%" -alias "%ANDROID_KEY_ALIAS%" ^
+    -storepass "%ANDROID_KEYSTORE_PASS%" -keypass "%ANDROID_KEYSTORE_PASS%" ^
+    -keyalg RSA -keysize 2048 -validity 10000 ^
+    -dname "CN=DroidServer Debug, O=WorkBuddy, C=CN"
+  if errorlevel 1 (
+    echo [5/5] keytool FAILED
+    exit /b 1
+  )
+  echo [WARNING] Keep this keystore safe! Losing it breaks in-app update compatibility.
+)
+call "%BT%\apksigner.bat" sign --ks "%ANDROID_KEYSTORE%" --ks-pass pass:%ANDROID_KEYSTORE_PASS% ^
+  --key-pass pass:%ANDROID_KEYSTORE_PASS% --ks-key-alias %ANDROID_KEY_ALIAS% ^
   --out "%APP%\PhoneLink.apk" "%APP%\aligned.apk"
 if errorlevel 1 (
   echo [5/5] apksigner FAILED

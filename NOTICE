@@ -1,0 +1,59 @@
+PhoneLink Third-Party Notices
+=============================
+
+This product includes third-party open-source components. Their copyright
+notices and license terms are reproduced or referenced below. The full text of
+each license is available in the corresponding crate/package distribution or at
+the URLs listed.
+
+1. Rust crates linked into the Windows client (rust_dc/)
+--------------------------------------------------------
+- jpeg-decoder 0.3.x          MIT OR Apache-2.0
+- oxideav-speex 0.0.13        MIT
+- oxideav-core 0.1.x          MIT
+- rayon / rayon-core          MIT OR Apache-2.0
+- serde / serde_core / serde_derive   MIT OR Apache-2.0
+- thiserror / thiserror-impl  MIT OR Apache-2.0
+- bytemuck, either, itoa, memchr, crossbeam-*, zmij, proc-macro2, quote, syn,
+  unicode-ident               MIT OR Apache-2.0 / Unlicense / BSD-3-Clause
+  (see rust_dc/Cargo.lock for exact versions)
+
+2. Rust crates linked into the Android native engine (android_app/engine/)
+-------------------------------------------------------------------------
+- jni 0.21.x                  MIT OR Apache-2.0
+- jpeg-encoder 0.6.x          (MIT OR Apache-2.0) AND IJG
+- thiserror, log, walkdir, combine, cesu8, bytes, cfg-if, memchr, same-file,
+  winapi-util, windows-sys*   MIT OR Apache-2.0 / Unlicense / BSD-3-Clause
+  (see android_app/engine/Cargo.lock for exact versions)
+
+3. Independent JPEG Group (IJG) notice
+--------------------------------------
+The JPEG encoder used by the Android native engine (jpeg-encoder) is based in
+part on the work of the Independent JPEG Group.
+
+  This software is based in part on the work of the Independent JPEG Group.
+
+IJG license text: https://www.ijg.org/files/ijg.txt (also bundled with the
+jpeg-encoder crate source).
+
+4. Android / Java standard libraries
+------------------------------------
+Compiled against the Android SDK (android.jar). Runtime libraries are governed
+by the Android Open Source Project licenses (Apache-2.0 for framework APIs).
+
+5. Third-party driver compatibility notice (IMPORTANT)
+------------------------------------------------------
+PhoneLink is an UNOFFICIAL, independent open-source project. It is NOT
+affiliated with, endorsed by, or maintained by Dev47Apps (DroidCam) or any
+other third-party vendor.
+
+The Windows client writes to the shared-memory interfaces of the separately
+installed virtual camera / virtual microphone drivers (DroidCam_vcd /
+DroidCam_vad) and speaks a compatible local TCP protocol so that users can
+replace an existing client without reinstalling drivers. PhoneLink does NOT
+include, bundle, patch, or redistribute any third-party driver binaries,
+kernel components, or proprietary code. "DroidCam" is a trademark of its
+respective owner and is used here only to identify interoperability targets.
+
+All original code in this repository is licensed under the MIT License
+(see LICENSE).
